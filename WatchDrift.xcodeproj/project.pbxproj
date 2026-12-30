@@ -1,0 +1,422 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		79638F889CC4405783EE7F27 /* WatchDriftApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00B3AEEA0B67C97AD7F8FAE3 /* WatchDriftApp.swift */; };
+		E412BE542E9A3CCF7F9DE7FF /* DialTime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61C4D52E8E5B86186FA0E7E8 /* DialTime.swift */; };
+		F409DF7AB172DA30083353BC /* HorologyStandard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FFE09E48A14BB09D7722093 /* HorologyStandard.swift */; };
+		55CA479575EAE91886A3ED46 /* WatchModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60FA8D4F437C310B62D9724 /* WatchModels.swift */; };
+		3CB1F66C7C4B41969D5EF9E1 /* NTPClockService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A95074773AF4059A9D458A57 /* NTPClockService.swift */; };
+		9A4B7B77142EB1D1DF1C64BB /* DriftCalculator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 826623FD4B0F324BCDCBAFD7 /* DriftCalculator.swift */; };
+		9DFAF531ED133D453952DA94 /* KeychainService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE9CB9118AD20A53FABFBF7D /* KeychainService.swift */; };
+		163712F6404619F8876168D3 /* PhotoStorageService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FA54AE2D7AC3ECA479D2CD4 /* PhotoStorageService.swift */; };
+		042B75A2F6277E3B8B34B3FD /* GeminiWatchVisionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 762673B2838D1D0FB40DAF49 /* GeminiWatchVisionService.swift */; };
+		14EA6CF5923D3EB15907D59C /* WatchCameraManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3011A7FF1F69B43385848E34 /* WatchCameraManager.swift */; };
+		209515B77BC01CE2EC5E1B2A /* DemoDataGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46C1CB07D8093CAF30A68DC8 /* DemoDataGenerator.swift */; };
+		725234230F82E0382BE00E51 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC5BE68242AF50A4B22823CE /* Theme.swift */; };
+		46E79EABF5465AFA31BF87AA /* AtomicClockBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E1C1DBDA5309C3FB93CF0E8 /* AtomicClockBadge.swift */; };
+		DD40DD7ED0CE360881AE3887 /* DialCloseupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52E78CA69731BF5B00F3D799 /* DialCloseupView.swift */; };
+		01642CB52A17084FC6F8B81F /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BF6DF125EC9106BB9D3363B /* HomeView.swift */; };
+		BB1803A5BA57B575AA087985 /* CameraVideoPreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0A62CE23C1F9C4C3BC04CCE /* CameraVideoPreviewView.swift */; };
+		E2618675626D7EA5F5B538EB /* CameraCaptureFlowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA88B0F72BEC23487692F304 /* CameraCaptureFlowView.swift */; };
+		E8EB4BE0C867AD261E692DA8 /* SessionDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4784FCAE8ECF35D403DCE2A6 /* SessionDetailView.swift */; };
+		08ACE350262282690FAC6905 /* WatchArchiveViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50DA5D17635E684677C8296 /* WatchArchiveViews.swift */; };
+		A2DD6CB15967CE7C8E82C753 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF9F389EDA8AB71CEC35AB02 /* SettingsView.swift */; };
+		7D0F5BDC27052F8471116036 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 881AC5EC4BF2C22E4564CF1D /* Assets.xcassets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		84ED99D41F8AD7DCF7EA8EED /* WatchDrift.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WatchDrift.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		00B3AEEA0B67C97AD7F8FAE3 /* WatchDriftApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchDriftApp.swift; sourceTree = "<group>"; };
+		61C4D52E8E5B86186FA0E7E8 /* DialTime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DialTime.swift; sourceTree = "<group>"; };
+		7FFE09E48A14BB09D7722093 /* HorologyStandard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HorologyStandard.swift; sourceTree = "<group>"; };
+		F60FA8D4F437C310B62D9724 /* WatchModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchModels.swift; sourceTree = "<group>"; };
+		A95074773AF4059A9D458A57 /* NTPClockService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NTPClockService.swift; sourceTree = "<group>"; };
+		826623FD4B0F324BCDCBAFD7 /* DriftCalculator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriftCalculator.swift; sourceTree = "<group>"; };
+		DE9CB9118AD20A53FABFBF7D /* KeychainService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainService.swift; sourceTree = "<group>"; };
+		2FA54AE2D7AC3ECA479D2CD4 /* PhotoStorageService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoStorageService.swift; sourceTree = "<group>"; };
+		762673B2838D1D0FB40DAF49 /* GeminiWatchVisionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeminiWatchVisionService.swift; sourceTree = "<group>"; };
+		3011A7FF1F69B43385848E34 /* WatchCameraManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchCameraManager.swift; sourceTree = "<group>"; };
+		46C1CB07D8093CAF30A68DC8 /* DemoDataGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoDataGenerator.swift; sourceTree = "<group>"; };
+		EC5BE68242AF50A4B22823CE /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		8E1C1DBDA5309C3FB93CF0E8 /* AtomicClockBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AtomicClockBadge.swift; sourceTree = "<group>"; };
+		52E78CA69731BF5B00F3D799 /* DialCloseupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DialCloseupView.swift; sourceTree = "<group>"; };
+		6BF6DF125EC9106BB9D3363B /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
+		B0A62CE23C1F9C4C3BC04CCE /* CameraVideoPreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraVideoPreviewView.swift; sourceTree = "<group>"; };
+		BA88B0F72BEC23487692F304 /* CameraCaptureFlowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraCaptureFlowView.swift; sourceTree = "<group>"; };
+		4784FCAE8ECF35D403DCE2A6 /* SessionDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionDetailView.swift; sourceTree = "<group>"; };
+		A50DA5D17635E684677C8296 /* WatchArchiveViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchArchiveViews.swift; sourceTree = "<group>"; };
+		BF9F389EDA8AB71CEC35AB02 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		881AC5EC4BF2C22E4564CF1D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		DF7F6A96488C2180188CA4D3 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		5A492BD59496FBBCCA37D488 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A1CB9EC990BC2BD2042E8C48 = {
+			isa = PBXGroup;
+			children = (
+				C85AD5A8B8934424A62A7414 /* WatchDrift */,
+				E1A7F9EC85997D6CDA23EE57 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		E1A7F9EC85997D6CDA23EE57 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				84ED99D41F8AD7DCF7EA8EED /* WatchDrift.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		FFA3062874A7FFFDA86955A4 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				00B3AEEA0B67C97AD7F8FAE3 /* WatchDriftApp.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		BAFFD414B89EB414A45FB919 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				61C4D52E8E5B86186FA0E7E8 /* DialTime.swift */,
+				7FFE09E48A14BB09D7722093 /* HorologyStandard.swift */,
+				F60FA8D4F437C310B62D9724 /* WatchModels.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		4456AE0B14897D890102D2DD /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				A95074773AF4059A9D458A57 /* NTPClockService.swift */,
+				826623FD4B0F324BCDCBAFD7 /* DriftCalculator.swift */,
+				DE9CB9118AD20A53FABFBF7D /* KeychainService.swift */,
+				2FA54AE2D7AC3ECA479D2CD4 /* PhotoStorageService.swift */,
+				762673B2838D1D0FB40DAF49 /* GeminiWatchVisionService.swift */,
+				3011A7FF1F69B43385848E34 /* WatchCameraManager.swift */,
+				46C1CB07D8093CAF30A68DC8 /* DemoDataGenerator.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		97B85931903876345965E3FC /* Utilities */ = {
+			isa = PBXGroup;
+			children = (
+				EC5BE68242AF50A4B22823CE /* Theme.swift */,
+			);
+			path = Utilities;
+			sourceTree = "<group>";
+		};
+		EFF3F375DB16F29706A96D4E /* Components */ = {
+			isa = PBXGroup;
+			children = (
+				8E1C1DBDA5309C3FB93CF0E8 /* AtomicClockBadge.swift */,
+				52E78CA69731BF5B00F3D799 /* DialCloseupView.swift */,
+			);
+			path = Components;
+			sourceTree = "<group>";
+		};
+		303651AE61924223D37545D1 /* Home */ = {
+			isa = PBXGroup;
+			children = (
+				6BF6DF125EC9106BB9D3363B /* HomeView.swift */,
+			);
+			path = Home;
+			sourceTree = "<group>";
+		};
+		8249228B19D5A8FA0E5D8205 /* Capture */ = {
+			isa = PBXGroup;
+			children = (
+				B0A62CE23C1F9C4C3BC04CCE /* CameraVideoPreviewView.swift */,
+				BA88B0F72BEC23487692F304 /* CameraCaptureFlowView.swift */,
+			);
+			path = Capture;
+			sourceTree = "<group>";
+		};
+		AF2BD5E2783E971D61974355 /* Session */ = {
+			isa = PBXGroup;
+			children = (
+				4784FCAE8ECF35D403DCE2A6 /* SessionDetailView.swift */,
+			);
+			path = Session;
+			sourceTree = "<group>";
+		};
+		F960345B72275BC1AC62C681 /* Archive */ = {
+			isa = PBXGroup;
+			children = (
+				A50DA5D17635E684677C8296 /* WatchArchiveViews.swift */,
+			);
+			path = Archive;
+			sourceTree = "<group>";
+		};
+		E03D406BAC5438873E1CBA35 /* Settings */ = {
+			isa = PBXGroup;
+			children = (
+				BF9F389EDA8AB71CEC35AB02 /* SettingsView.swift */,
+			);
+			path = Settings;
+			sourceTree = "<group>";
+		};
+		F2E3A89810BB6D8459379125 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				EFF3F375DB16F29706A96D4E /* Components */,
+				303651AE61924223D37545D1 /* Home */,
+				8249228B19D5A8FA0E5D8205 /* Capture */,
+				AF2BD5E2783E971D61974355 /* Session */,
+				F960345B72275BC1AC62C681 /* Archive */,
+				E03D406BAC5438873E1CBA35 /* Settings */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		102EC4048CD427577286E14F /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				881AC5EC4BF2C22E4564CF1D /* Assets.xcassets */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		C85AD5A8B8934424A62A7414 /* WatchDrift */ = {
+			isa = PBXGroup;
+			children = (
+				FFA3062874A7FFFDA86955A4 /* App */,
+				BAFFD414B89EB414A45FB919 /* Models */,
+				4456AE0B14897D890102D2DD /* Services */,
+				97B85931903876345965E3FC /* Utilities */,
+				F2E3A89810BB6D8459379125 /* Views */,
+				102EC4048CD427577286E14F /* Resources */,
+				DF7F6A96488C2180188CA4D3 /* Info.plist */,
+			);
+			path = WatchDrift;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		27A6DCC8C94F3C1A31AA3E00 /* WatchDrift */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D426A0E8FE14E0FB21C0159F /* Build configuration list for PBXNativeTarget "WatchDrift" */;
+			buildPhases = (
+				27BE9EBBD52609885CD6FDC9 /* Sources */,
+				5A492BD59496FBBCCA37D488 /* Frameworks */,
+				87B361447666BA6EA2850388 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = WatchDrift;
+			productName = WatchDrift;
+			productReference = 84ED99D41F8AD7DCF7EA8EED /* WatchDrift.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		D269A2CFF97837C0856F9212 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					27A6DCC8C94F3C1A31AA3E00 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+				};
+			};
+			buildConfigurationList = A489C41DF30055BA7662601E /* Build configuration list for PBXProject "WatchDrift" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = zh_CN;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				zh_CN,
+				Base,
+			);
+			mainGroup = A1CB9EC990BC2BD2042E8C48;
+			productRefGroup = E1A7F9EC85997D6CDA23EE57 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				27A6DCC8C94F3C1A31AA3E00 /* WatchDrift */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		87B361447666BA6EA2850388 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7D0F5BDC27052F8471116036 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		27BE9EBBD52609885CD6FDC9 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				79638F889CC4405783EE7F27 /* WatchDriftApp.swift in Sources */,
+				E412BE542E9A3CCF7F9DE7FF /* DialTime.swift in Sources */,
+				F409DF7AB172DA30083353BC /* HorologyStandard.swift in Sources */,
+				55CA479575EAE91886A3ED46 /* WatchModels.swift in Sources */,
+				3CB1F66C7C4B41969D5EF9E1 /* NTPClockService.swift in Sources */,
+				9A4B7B77142EB1D1DF1C64BB /* DriftCalculator.swift in Sources */,
+				9DFAF531ED133D453952DA94 /* KeychainService.swift in Sources */,
+				163712F6404619F8876168D3 /* PhotoStorageService.swift in Sources */,
+				042B75A2F6277E3B8B34B3FD /* GeminiWatchVisionService.swift in Sources */,
+				14EA6CF5923D3EB15907D59C /* WatchCameraManager.swift in Sources */,
+				209515B77BC01CE2EC5E1B2A /* DemoDataGenerator.swift in Sources */,
+				725234230F82E0382BE00E51 /* Theme.swift in Sources */,
+				46E79EABF5465AFA31BF87AA /* AtomicClockBadge.swift in Sources */,
+				DD40DD7ED0CE360881AE3887 /* DialCloseupView.swift in Sources */,
+				01642CB52A17084FC6F8B81F /* HomeView.swift in Sources */,
+				BB1803A5BA57B575AA087985 /* CameraVideoPreviewView.swift in Sources */,
+				E2618675626D7EA5F5B538EB /* CameraCaptureFlowView.swift in Sources */,
+				E8EB4BE0C867AD261E692DA8 /* SessionDetailView.swift in Sources */,
+				08ACE350262282690FAC6905 /* WatchArchiveViews.swift in Sources */,
+				A2DD6CB15967CE7C8E82C753 /* SettingsView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		5B66AED96551ADE28E6C239B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		D76FB0CE9F1523E48E5601A2 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		02012FBC5C7289F9C56FAA53 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 49J7M8PVF6;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = WatchDrift/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.watchdrift.app.49j7m8pvf6;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		A4A9889C5D911D6D0B0A047E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 49J7M8PVF6;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = WatchDrift/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.watchdrift.app.49j7m8pvf6;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A489C41DF30055BA7662601E /* Build configuration list for PBXProject "WatchDrift" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5B66AED96551ADE28E6C239B /* Debug */,
+				D76FB0CE9F1523E48E5601A2 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D426A0E8FE14E0FB21C0159F /* Build configuration list for PBXNativeTarget "WatchDrift" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				02012FBC5C7289F9C56FAA53 /* Debug */,
+				A4A9889C5D911D6D0B0A047E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = D269A2CFF97837C0856F9212 /* Project object */;
+}
