@@ -22,6 +22,12 @@
 	<string>1</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- 开发阶段使用 VPS 公网 IP + HTTP (TCP 9356) 时需开启 ATS 许可；未来绑定域名配置 HTTPS 上架 App Store 前移除此项即可 -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>需要访问相机以拍摄机械表表盘照片，用于锁定拍摄时刻、识别表款并计算走时日差。</string>
 	<key>UIApplicationSceneManifest</key>
@@ -40,5 +46,8 @@
 	</array>
 	<key>UIUserInterfaceStyle</key>
 	<string>Dark</string>
+	<!-- 由 server/deploy_to_vps.sh 在本地部署后自动注入默认 VPS 地址（不上传至公开 Git 仓库） -->
+	<key>WatchDriftDefaultProxyURL</key>
+	<string></string>
 </dict>
 </plist>

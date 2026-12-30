@@ -15,11 +15,15 @@ struct SessionDetailView: View {
         case segmentRate = "分段日差 (秒/天)"
     }
 
+    @Query(sort: \WatchArchive.createdAt, order: .reverse) private var archives: [WatchArchive]
+
     @State private var chartMode: ChartMetricMode = .cumulativeSeconds
     @State private var activeCaptureIntent: CaptureIntent?
     @State private var editingTitleSheet = false
     @State private var inspectingSnapshot: WatchSnapshot?
     @State private var editingTimeSnapshot: WatchSnapshot?
+    @State private var isReanalyzingWatch = false
+    @State private var reanalyzeFeedback: String?
 
     var body: some View {
         let report = session.driftReport
@@ -110,9 +114,38 @@ struct SessionDetailView: View {
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                     }
+
+                    Button {
+                        Task {
+                            await reanalyzeExistingWatchTitle()
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            if isReanalyzingWatch {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                Text("AI 识别表款中...")
+                            } else {
+                                Image(systemName: "sparkles")
+                                Text("AI 重新识别表款")
+                            }
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(HorologyTheme.elevatedBackground, in: Capsule())
+                        .foregroundStyle(HorologyTheme.champagneGold)
+                    }
+                    .disabled(isReanalyzingWatch)
                 }
 
                 Spacer(minLength: 0)
+            }
+
+            if let reanalyzeFeedback {
+                Text(reanalyzeFeedback)
+                    .font(.caption2)
+                    .foregroundStyle(HorologyTheme.champagneGold)
             }
 
             if let report {
@@ -486,6 +519,62 @@ struct SessionDetailView: View {
         modelContext.delete(snapshot)
         session.updatedAt = session.latestSnapshot?.capturedAtAtomic ?? Date()
         try? modelContext.save()
+    }
+
+    private func reanalyzeExistingWatchTitle() async {
+        guard let targetSnap = session.latestSnapshot ?? session.baselineSnapshot,
+              let fullImg = PhotoStorageService.shared.loadImage(filename: targetSnap.fullPhotoFilename)
+                ?? PhotoStorageService.shared.loadImage(filename: targetSnap.closeupPhotoFilename) else {
+            reanalyzeFeedback = "未找到该记录对应的表盘原图"
+            return
+        }
+
+        isReanalyzingWatch = true
+        reanalyzeFeedback = nil
+
+        let analysis = await GeminiWatchVisionService.analyzeWatchPhoto(
+            uprightImage: fullImg,
+            referenceCaptureDate: targetSnap.capturedAtAtomic
+        )
+        isReanalyzingWatch = false
+
+        if let newCrop = analysis.suggestedCropRect {
+            targetSnap.cropRect = newCrop
+            PhotoStorageService.shared.regenerateCloseup(
+                fullFilename: targetSnap.fullPhotoFilename,
+                closeupFilename: targetSnap.closeupPhotoFilename,
+                newCropRect: newCrop
+            )
+        }
+
+        if let aiTitle = analysis.watchTitle, !aiTitle.isEmpty {
+            session.title = aiTitle
+            if let ref = analysis.modelReference, !ref.isEmpty {
+                session.subtitle = ref
+            } else if let brand = analysis.brand, !brand.isEmpty {
+                session.subtitle = brand
+            }
+
+            if let matched = archives.first(where: { $0.name.caseInsensitiveCompare(aiTitle) == .orderedSame }) {
+                session.watchArchive = matched
+                matched.coverCloseupFilename = targetSnap.closeupPhotoFilename
+            } else {
+                let created = WatchArchive(
+                    name: aiTitle,
+                    brand: analysis.brand ?? "",
+                    modelReference: session.subtitle,
+                    coverCloseupFilename: targetSnap.closeupPhotoFilename
+                )
+                modelContext.insert(created)
+                session.watchArchive = created
+            }
+
+            try? modelContext.save()
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            reanalyzeFeedback = "✨ 已更新识别结果：\(aiTitle)"
+        } else {
+            reanalyzeFeedback = analysis.statusMessage
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 import SwiftUI
 import SwiftData
 
-/// 设置页：网络原子钟授时状态、Gemini AI Key 配置、超 10 天间隔提醒阈值与演示数据工具
+/// 设置页：VPS 云端中转识别与限流配额自检、网络原子钟授时状态、超 10 天间隔阈值及演示工具
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
@@ -10,16 +10,94 @@ struct SettingsView: View {
     @Query private var allSessions: [TrackingSession]
     @Query private var allArchives: [WatchArchive]
 
+    @State private var proxyBaseURLInput: String = ""
+    @State private var proxyHealthResult: String?
+    @State private var proxyHealthIsOK: Bool = false
+    @State private var isTestingProxy: Bool = false
+
+    @State private var showDirectKeyAdvanced: Bool = false
     @State private var geminiAPIKey: String = ""
     @State private var selectedModel: String = GeminiWatchVisionService.defaultModel
     @State private var longGapDays: Double = 10.0
-    @State private var keySavedToast = false
     @State private var showClearAllConfirm = false
+
+    private var anonymousDeviceIDPreview: String {
+        let full = KeychainService.loadOrCreateAnonymousDeviceID()
+        return String(full.prefix(18)) + "..."
+    }
 
     var body: some View {
         NavigationStack {
             Form {
-                // 1. 网络原子钟校准状态
+                // 1. VPS 云端中转识别（推荐·多用户限流架构）
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("VPS 中转服务地址（TCP 9356）")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        TextField("如 http://你的VPS公网IP:9356", text: $proxyBaseURLInput)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(.system(.subheadline, design: .monospaced))
+                    }
+
+                    Picker("识别模型", selection: $selectedModel) {
+                        Text("gemini-helium（推荐·快速精准）").tag("gemini-helium")
+                        Text("gemini-4-neon（高阶视觉）").tag("gemini-4-neon")
+                        Text("gemini-4-carbon（深度推理）").tag("gemini-4-carbon")
+                    }
+                    .onChange(of: selectedModel) { _, newValue in
+                        GeminiWatchVisionService.selectedModel = newValue
+                    }
+
+                    HStack {
+                        Text("本机匿名限流 ID")
+                        Spacer()
+                        Text(anonymousDeviceIDPreview)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Button {
+                        saveAllCredentials()
+                        Task {
+                            await testVPSConnection()
+                        }
+                    } label: {
+                        HStack {
+                            if isTestingProxy {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .padding(.trailing, 4)
+                                Text("正在连接 VPS 中转服务...")
+                            } else {
+                                Label("保存并测试 VPS 连通性与今日剩余额度", systemImage: "bolt.horizontal.circle.fill")
+                            }
+                        }
+                    }
+                    .disabled(isTestingProxy)
+
+                    if let proxyHealthResult {
+                        Text(proxyHealthResult)
+                            .font(.caption)
+                            .foregroundStyle(proxyHealthIsOK ? HorologyTheme.lumeGreen : HorologyTheme.amberWarning)
+                    }
+
+                    DisclosureGroup("高级：本机直连 API Key（无 VPS 时备用）", isExpanded: $showDirectKeyAdvanced) {
+                        SecureField("可选：本机直连 Gemini API Key", text: $geminiAPIKey)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
+                    .font(.footnote)
+                } header: {
+                    Text("AI 腕表型号与表盘指针识别（VPS 中转）")
+                } footer: {
+                    Text("运行 server/deploy_to_vps.sh 后，工程会自动带入你的 VPS 地址。Gemini API Key 仅保存在 VPS 服务器端，服务端按每台手机的 Keychain 匿名 ID 进行每日免费识别次数限流，符合未来多用户上架安全规范。")
+                }
+
+                // 2. 网络原子钟校准状态
                 Section {
                     HStack {
                         Text("当前校准标准时刻")
@@ -51,42 +129,6 @@ struct SettingsView: View {
                     Text("网络标准时间（SNTP 原子钟校准）")
                 } footer: {
                     Text("按下相机快门曝光瞬间自动锁定经网络时间服务器校准后的精确时刻，消除手机系统时钟自身偏差。")
-                }
-
-                // 2. Gemini 多模态表盘识别配置
-                Section {
-                    SecureField("粘贴 Gemini API Key（AI Studio 获取）", text: $geminiAPIKey)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-
-                    Picker("识别模型", selection: $selectedModel) {
-                        Text("gemini-helium（推荐·快速精准）").tag("gemini-helium")
-                        Text("gemini-4-neon（高阶视觉）").tag("gemini-4-neon")
-                        Text("gemini-4-carbon（深度推理）").tag("gemini-4-carbon")
-                    }
-                    .onChange(of: selectedModel) { _, newValue in
-                        GeminiWatchVisionService.selectedModel = newValue
-                    }
-
-                    Button {
-                        KeychainService.saveGeminiAPIKey(geminiAPIKey)
-                        UINotificationFeedbackGenerator().notificationOccurred(.success)
-                        keySavedToast = true
-                    } label: {
-                        HStack {
-                            Label("保存 API Key 至系统钥匙串", systemImage: "key.fill")
-                            Spacer()
-                            if keySavedToast {
-                                Text("已保存")
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(HorologyTheme.lumeGreen)
-                            }
-                        }
-                    }
-                } header: {
-                    Text("AI 腕表型号与表盘指针识别")
-                } footer: {
-                    Text("配置 Gemini API Key 后，拍照会自动识别具体表款名称（如“劳力士 探险家型 II”）、自动框选表盘特写并初读指针时分秒；未配置时自动启用 iOS 本地离线 OCR 识别表盘英文品牌铭文，由你放大照片微调秒数。")
                 }
 
                 // 3. 测算规则（超 10 天提醒新建记录）
@@ -132,10 +174,14 @@ struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button("完成") {
+                        saveAllCredentials()
+                        dismiss()
+                    }
                 }
             }
             .onAppear {
+                proxyBaseURLInput = GeminiWatchVisionService.proxyBaseURL
                 geminiAPIKey = KeychainService.loadGeminiAPIKey()
                 selectedModel = GeminiWatchVisionService.selectedModel
                 longGapDays = DriftCalculator.configuredLongGapThresholdDays
@@ -149,6 +195,33 @@ struct SettingsView: View {
                 Text("此操作不可撤销，将删除本地保存的所有表盘照片与腕表归档。")
             }
         }
+    }
+
+    private func saveAllCredentials() {
+        GeminiWatchVisionService.proxyBaseURL = proxyBaseURLInput
+        proxyBaseURLInput = GeminiWatchVisionService.proxyBaseURL
+        KeychainService.saveGeminiAPIKey(geminiAPIKey)
+    }
+
+    private func testVPSConnection() async {
+        isTestingProxy = true
+        proxyHealthResult = nil
+        do {
+            let health = try await GeminiWatchVisionService.checkProxyHealth(overrideURL: proxyBaseURLInput)
+            if health.geminiConfigured {
+                proxyHealthIsOK = true
+                proxyHealthResult = "✅ VPS 连通成功（延迟 \(health.latencyMs)ms）· 模型 \(health.model) · 本机今日剩余 \(health.remainingToday)/\(health.dailyLimit) 次"
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } else {
+                proxyHealthIsOK = false
+                proxyHealthResult = "⚠️ VPS 已连通（\(health.latencyMs)ms），但服务端尚未配置 GEMINI_API_KEY"
+            }
+        } catch {
+            proxyHealthIsOK = false
+            proxyHealthResult = "❌ 连接失败：\(error.localizedDescription)"
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+        }
+        isTestingProxy = false
     }
 
     private var ntpStatusDescription: String {
