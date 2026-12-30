@@ -121,7 +121,7 @@ extension NTPClockService {
     }
 
     /// 1900-01-01 至 1970-01-01 的秒数差
-    private static let ntpToUnixEpochOffset: Double = 2_208_988_800.0
+    nonisolated private static let ntpToUnixEpochOffset: Double = 2_208_988_800.0
 
     nonisolated private static func querySNTP(host: String, timeoutSeconds: Double) async -> TimeSyncSample? {
         await withCheckedContinuation { continuation in
