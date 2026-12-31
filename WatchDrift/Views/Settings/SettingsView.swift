@@ -44,10 +44,11 @@ struct SettingsView: View {
                     }
 
                     Picker("识别模型", selection: $selectedModel) {
-                        Text("gemini-4-hydrogen（推荐 · 高速高推理）").tag("gemini-4-hydrogen")
-                        Text("gemini-4-neon（旗舰多模态高阶推理）").tag("gemini-4-neon")
+                        Text("gemini-helium（推荐 · 自动优选高速）").tag("gemini-helium")
+                        Text("gemini-4-hydrogen（Gemini 4 通用高速）").tag("gemini-4-hydrogen")
+                        Text("gemini-4-neon（旗舰高阶推理）").tag("gemini-4-neon")
                         Text("gemini-4-carbon（最强深度推理）").tag("gemini-4-carbon")
-                        Text("gemini-3.8-flash（高兼容稳定快速）").tag("gemini-3.8-flash")
+                        Text("gemini-3.5-flash-lite（极速高兼容）").tag("gemini-3.5-flash-lite")
                     }
                     .onChange(of: selectedModel) { _, newValue in
                         GeminiWatchVisionService.selectedModel = newValue

@@ -562,9 +562,21 @@ struct SessionDetailView: View {
                 session.subtitle = brand
             }
 
-            if let matched = archives.first(where: { $0.name.caseInsensitiveCompare(aiTitle) == .orderedSame }) {
+            let oldArchive = session.watchArchive
+            if let matched = archives.first(where: { $0.id != oldArchive?.id && $0.name.caseInsensitiveCompare(aiTitle) == .orderedSame }) {
                 session.watchArchive = matched
                 matched.coverCloseupFilename = targetSnap.closeupPhotoFilename
+                if let old = oldArchive, old.sessions.filter({ $0.id != session.id }).isEmpty {
+                    modelContext.delete(old)
+                }
+            } else if let old = oldArchive, old.sessions.filter({ $0.id != session.id }).isEmpty {
+                // 原表盒仅包含当前这一条记录时，直接原地修正表盒名称，避免残留旧表盒项
+                old.name = aiTitle
+                if let brand = analysis.brand, !brand.isEmpty {
+                    old.brand = brand
+                }
+                old.modelReference = session.subtitle
+                old.coverCloseupFilename = targetSnap.closeupPhotoFilename
             } else {
                 let created = WatchArchive(
                     name: aiTitle,

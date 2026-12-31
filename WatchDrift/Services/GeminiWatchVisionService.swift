@@ -33,12 +33,13 @@ struct ProxyHealthStatus: Equatable, Sendable {
 /// 2. 若未配置 VPS 地址但本机存有调试 Gemini API Key，则直连 Google Gemini Interactions API；
 /// 3. 离线或均未配置时，自动回退至 iOS 原生 Apple Vision 表盘铭文 OCR（明确区分来源，绝不静默伪装成云端 AI 结果）。
 enum GeminiWatchVisionService {
-    static let defaultModel = "gemini-4-hydrogen"
+    static let defaultModel = "gemini-helium"
     static let availableModels = [
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-4-neon",
         "gemini-4-carbon",
-        "gemini-3.8-flash"
+        "gemini-3.5-flash-lite"
     ]
 
     private static let proxyURLDefaultsKey = "watchdrift.proxyBaseURL"
@@ -46,9 +47,6 @@ enum GeminiWatchVisionService {
     static var selectedModel: String {
         get {
             let saved = UserDefaults.standard.string(forKey: "watchdrift.geminiModel") ?? defaultModel
-            if saved == "gemini-helium" {
-                return "gemini-4-hydrogen"
-            }
             return availableModels.contains(saved) ? saved : defaultModel
         }
         set {
@@ -181,9 +179,9 @@ enum GeminiWatchVisionService {
         proxyBaseURL: String,
         model: String
     ) async throws -> WatchVisionAnalysis {
-        // 保留 1600px 高清细节，确保表圈 24h 数字、6点位系列小字、奔驰针与橙色 GMT 针清晰可辨
-        let resized = PhotoStorageService.normalizeOrientation(uprightImage, maxPixelDimension: 1600)
-        guard let jpegData = resized.jpegData(compressionQuality: 0.88) else {
+        // 1280px 高锐度压缩（约 180~240KB），兼顾跨境 TCP 秒传与表圈刻度/系列铭文清晰度
+        let resized = PhotoStorageService.normalizeOrientation(uprightImage, maxPixelDimension: 1280)
+        guard let jpegData = resized.jpegData(compressionQuality: 0.85) else {
             throw NSError(domain: "WatchDriftProxy", code: -1, userInfo: [NSLocalizedDescriptionKey: "表盘图片编码失败"])
         }
 

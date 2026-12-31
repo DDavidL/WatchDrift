@@ -2,11 +2,7 @@
 set -euo pipefail
 
 # ==============================================================================
-# 时差计 (WatchDrift) — 一键部署/更新 Gemini 视觉中转服务到 VPS (默认 ssh googlevps : 9356)
-# 用法（在你的 Mac 终端运行）：
-#   ./server/deploy_to_vps.sh googlevps
-# 如需更换已保存在 VPS 上的 Gemini API Key：
-#   ./server/deploy_to_vps.sh googlevps --update-key
+# 时差计 (WatchDrift) — 一键部署/升级并诊断 VPS 中转服务 (默认 ssh googlevps : 9356)
 # ==============================================================================
 
 VPS_HOST="${1:-googlevps}"
@@ -19,17 +15,18 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 SERVER_PY="$SCRIPT_DIR/watchdrift_server.py"
 INFO_PLIST="$REPO_ROOT/WatchDrift/Info.plist"
 
-if [[ ! -f "$SERVER_PY" ]]; then
-  echo "❌ 未找到服务端文件: $SERVER_PY"
+echo "🔗 正在连接 ssh ${VPS_HOST} ..."
+if ! ssh -o ConnectTimeout=10 "$VPS_HOST" "echo ok" >/dev/null; then
+  echo "❌ 无法连接 ssh ${VPS_HOST}"
   exit 1
 fi
 
-echo "🔗 正在通过 ssh ${VPS_HOST} 测试连接..."
-if ! ssh -o ConnectTimeout=10 "$VPS_HOST" "echo ok" >/dev/null; then
-  echo "❌ 无法连接 ssh ${VPS_HOST}，请确认在你的 Mac 终端能正常执行: ssh ${VPS_HOST}"
-  exit 1
-fi
-echo "✅ SSH 连接 ${VPS_HOST} 成功！"
+echo "📋 先查看 VPS 上一轮服务最近的错误日志（定位刚才超时/503的具体原因）："
+ssh "$VPS_HOST" '
+  if [ "$(id -u)" -eq 0 ]; then SUDO=""; else SUDO="sudo"; fi
+  $SUDO journalctl -u watchdrift-proxy -n 15 --no-pager 2>/dev/null || true
+'
+echo "----------------------------------------------------------------------"
 
 HAS_EXISTING_KEY="$(ssh "$VPS_HOST" '
   if [ "$(id -u)" -eq 0 ]; then SUDO=""; else SUDO="sudo"; fi
@@ -43,22 +40,20 @@ HAS_EXISTING_KEY="$(ssh "$VPS_HOST" '
 NEW_GEMINI_KEY=""
 if [[ "$HAS_EXISTING_KEY" != "yes" || "$FLAG_ARG" == "--update-key" ]]; then
   echo ""
-  read -r -s -p "🔑 请粘贴你的 Gemini API Key（输入过程不显示字符，粘贴后直接按回车）: " NEW_GEMINI_KEY
+  read -r -s -p "🔑 请粘贴你的 Gemini API Key（输入过程不显示字符，粘贴后按回车）: " NEW_GEMINI_KEY
   echo ""
   NEW_GEMINI_KEY="$(printf '%s' "$NEW_GEMINI_KEY" | tr -d '\r\n[:space:]')"
   if [[ -z "$NEW_GEMINI_KEY" ]]; then
-    echo "❌ API Key 不能为空，请重新运行脚本并粘贴有效的 Gemini API Key。"
+    echo "❌ API Key 不能为空"
     exit 1
   fi
-else
-  echo "ℹ️ 检测到 VPS 已存有 GEMINI_API_KEY，直接复用现有密钥升级服务（如需更换可加 --update-key）。"
 fi
 
-echo "📤 正在上传最新版 watchdrift_server.py (v1.2 高清推理版) 至 ${VPS_HOST}..."
+echo "📤 正在上传 watchdrift_server.py (v1.3 强制IPv4 + 动态模型目录版) ..."
 ssh "$VPS_HOST" "cat > /tmp/watchdrift_server.py" < "$SERVER_PY"
 
 if [[ -n "$NEW_GEMINI_KEY" ]]; then
-  printf 'GEMINI_API_KEY=%s\nPORT=%s\nBIND_HOST=0.0.0.0\nDEFAULT_MODEL=gemini-4-hydrogen\nDAILY_LIMIT_PER_DEVICE=%s\nGLOBAL_DAILY_LIMIT=1000\nDB_PATH=/var/lib/watchdrift-proxy/usage.db\n' \
+  printf 'GEMINI_API_KEY=%s\nPORT=%s\nBIND_HOST=0.0.0.0\nDEFAULT_MODEL=gemini-helium\nDAILY_LIMIT_PER_DEVICE=%s\nGLOBAL_DAILY_LIMIT=1000\nDB_PATH=/var/lib/watchdrift-proxy/usage.db\n' \
     "$NEW_GEMINI_KEY" "$PORT" "$DAILY_LIMIT" \
     | ssh "$VPS_HOST" '
         if [ "$(id -u)" -eq 0 ]; then SUDO=""; else SUDO="sudo"; fi
@@ -68,7 +63,7 @@ if [[ -n "$NEW_GEMINI_KEY" ]]; then
       '
 fi
 
-echo "⚙️ 正在重启 systemd 守护服务 (TCP ${PORT})..."
+echo "⚙️ 正在重启 systemd 守护服务..."
 VPS_PUBLIC_IP="$(ssh "$VPS_HOST" "PORT=${PORT} bash -s" <<'REMOTE_SH'
 set -euo pipefail
 if [ "$(id -u)" -eq 0 ]; then SUDO=""; else SUDO="sudo"; fi
@@ -100,49 +95,29 @@ $SUDO systemctl daemon-reload
 $SUDO systemctl enable watchdrift-proxy >/dev/null 2>&1 || true
 $SUDO systemctl restart watchdrift-proxy
 
-if command -v ufw >/dev/null 2>&1; then
-  if $SUDO ufw status 2>/dev/null | grep -q "Status: active"; then
-    $SUDO ufw allow "${PORT}/tcp" >/dev/null 2>&1 || true
-  fi
-fi
-
-sleep 1
-if ! curl -fsSL --max-time 5 "http://127.0.0.1:${PORT}/health" >/dev/null; then
-  $SUDO journalctl -u watchdrift-proxy -n 25 --no-pager >&2
-  exit 1
-fi
-
+sleep 2
 PUB_IP="$(curl -4 -fsSL --max-time 5 https://api.ipify.org 2>/dev/null \
   || curl -4 -fsSL --max-time 5 https://ifconfig.me 2>/dev/null \
-  || curl -4 -fsSL --max-time 5 https://icanhazip.com 2>/dev/null \
   || echo "")"
 printf '%s' "$PUB_IP" | tr -d '\r\n[:space:]'
 REMOTE_SH
 )"
 
-echo "🧪 正在 VPS 上实测你的 GEMINI_API_KEY 与 Google 服务器真实调用..."
-VERIFY_JSON="$(ssh "$VPS_HOST" "curl -fsSL --max-time 20 http://127.0.0.1:${PORT}/verify-gemini" || echo '{"ok":false,"error":"请求超时"}')"
-echo "   实测返回: ${VERIFY_JSON}"
+echo "🧪 正在 VPS 上实测【图片多模态 + JSON Schema】完整视觉调用管道..."
+VERIFY_JSON="$(ssh "$VPS_HOST" "curl -fsSL --max-time 45 http://127.0.0.1:${PORT}/verify-gemini" || echo '{"ok":false,"error":"自检请求失败"}')"
+echo "👉 视觉管道实测结果: ${VERIFY_JSON}"
 
 if [[ -n "$VPS_PUBLIC_IP" ]]; then
   PROXY_URL="http://${VPS_PUBLIC_IP}:${PORT}"
-  echo "📡 正在从 Mac 本机验证公网接口 ${PROXY_URL}/health ..."
-  if HEALTH_RESP="$(curl -fsSL --max-time 8 "${PROXY_URL}/health" 2>/dev/null)"; then
-    echo "✅ 公网连通正常: ${HEALTH_RESP}"
-  else
-    echo "⚠️ 从 Mac 访问 ${PROXY_URL}/health 超时，请确认防火墙 TCP ${PORT} 已放行。"
-  fi
-
   if [[ -f "$INFO_PLIST" && -x "/usr/libexec/PlistBuddy" ]]; then
     git -C "$REPO_ROOT" update-index --no-skip-worktree "WatchDrift/Info.plist" >/dev/null 2>&1 || true
     /usr/libexec/PlistBuddy -c "Set :WatchDriftDefaultProxyURL ${PROXY_URL}" "$INFO_PLIST" 2>/dev/null \
       || /usr/libexec/PlistBuddy -c "Add :WatchDriftDefaultProxyURL string ${PROXY_URL}" "$INFO_PLIST"
     git -C "$REPO_ROOT" update-index --skip-worktree "WatchDrift/Info.plist" >/dev/null 2>&1 || true
-    echo "✅ 已同步默认 VPS 地址至本地 Xcode 工程。"
   fi
 fi
 
-echo ""
 echo "======================================================================"
-echo "🎉 VPS 升级完成！现在切回 Xcode 按 Cmd + R 更新手机 App 即可测试！"
+echo "🎉 若上方【视觉管道实测结果】显示 \"ok\": true，说明 VPS 识图已 100% 跑通！"
+echo "   再切回 Xcode 按 Cmd + R 更新手机 App，点「AI 重新识别表款」即可！"
 echo "======================================================================"
