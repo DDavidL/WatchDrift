@@ -49,7 +49,7 @@ if [[ "$HAS_EXISTING_KEY" != "yes" || "$FLAG_ARG" == "--update-key" ]]; then
   fi
 fi
 
-echo "📤 正在上传 watchdrift_server.py (v1.3 强制IPv4 + 动态模型目录版) ..."
+echo "📤 正在上传 watchdrift_server.py (v1.5 原生 curl HTTP/2 + 7路并发优选版) ..."
 ssh "$VPS_HOST" "cat > /tmp/watchdrift_server.py" < "$SERVER_PY"
 
 if [[ -n "$NEW_GEMINI_KEY" ]]; then
@@ -95,7 +95,7 @@ $SUDO systemctl daemon-reload
 $SUDO systemctl enable watchdrift-proxy >/dev/null 2>&1 || true
 $SUDO systemctl restart watchdrift-proxy
 
-sleep 2
+sleep 1
 PUB_IP="$(curl -4 -fsSL --max-time 5 https://api.ipify.org 2>/dev/null \
   || curl -4 -fsSL --max-time 5 https://ifconfig.me 2>/dev/null \
   || echo "")"
@@ -103,9 +103,10 @@ printf '%s' "$PUB_IP" | tr -d '\r\n[:space:]'
 REMOTE_SH
 )"
 
-echo "🧪 正在 VPS 上实测【图片多模态 + JSON Schema】完整视觉调用管道..."
-VERIFY_JSON="$(ssh "$VPS_HOST" "curl -fsSL --max-time 45 http://127.0.0.1:${PORT}/verify-gemini" || echo '{"ok":false,"error":"自检请求失败"}')"
-echo "👉 视觉管道实测结果: ${VERIFY_JSON}"
+echo "🧪 正在 VPS 上并发实测 7 路模型与双网关（最多 13 秒返回全量明细）..."
+VERIFY_JSON="$(ssh "$VPS_HOST" "curl -fsSL --max-time 25 http://127.0.0.1:${PORT}/verify-gemini" || echo '{"ok":false,"error":"自检请求失败"}')"
+echo "👉 7 路并发实测矩阵:"
+printf '%s\n' "$VERIFY_JSON" | python3 -m json.tool 2>/dev/null || echo "$VERIFY_JSON"
 
 if [[ -n "$VPS_PUBLIC_IP" ]]; then
   PROXY_URL="http://${VPS_PUBLIC_IP}:${PORT}"

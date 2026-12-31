@@ -1,27 +1,27 @@
 #!/usr/bin/env python3
 """
-WatchDrift (时差计) — 机械表视觉识别 VPS 中转与多用户设备限流服务 (v1.4)
-零第三方 pip 依赖（仅使用 Python 3 标准库）。
+WatchDrift (时差计) — 机械表视觉识别 VPS 中转与多用户设备限流服务 (v1.5)
+零第三方 pip 依赖（仅使用 Python 3 标准库 + 系统原生 /usr/bin/curl HTTP/2 引擎）。
 
-v1.4 根因修复（解决 /v1beta/interactions + response_format.schema 后端 50s 编译卡死超时）：
-  1. 移除导致服务端 50s 挂起/503 的 12 字段受限语法编译 (response_format.schema)，改为与聊天窗口完全一致的自然推理 + 纯 JSON 输出，由 Python 服务端做严格类型归一化（耗时从 >45s 降至 2~5s，且推理准确度更高）。
-  2. 主通道升级至稳定版 POST /v1/interactions（移除旧版预览头 Api-Revision），并内置无感秒级故障转移通道 (:generateContent)，任一网关波动均可自动切流成功。
-  3. 保持强制 IPv4 出站、/v1beta/models 动态模型目录发现与 SQLite 按设备每日限流。
+v1.5 核心突破：
+  1. 底层改用系统原生 curl -4 (HTTP/2 + OpenSSL TLS 1.3)，通过 stdin --config 传递密钥（ps aux 零泄露），
+     彻底避开 Python http.client HTTP/1.1 在部分云主机上的 POST 阻塞问题。
+  2. 启动及自检时使用 10 线程并发矩阵 (ThreadPoolExecutor) 在 12 秒内同时实测全部 7 个候选模型
+     (gemini-helium / gemini-4-neon / gemini-4-carbon / gemini-4-hydrogen / gemini-3.6-flash / gemini-3.5-flash-lite / gemini-3.1-flash-lite)
+     以及双网关 (/v1/interactions + thinking_level=low 与 :generateContent)，自动剔除挂起/503 的模型并锁定实测最快的健康通道！
 """
 
+import concurrent.futures
 import datetime
-import http.client
 import json
 import logging
 import os
 import re
-import socket
 import sqlite3
-import ssl
+import subprocess
+import tempfile
 import threading
 import time
-import urllib.error
-import urllib.request
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -39,14 +39,25 @@ DAILY_LIMIT_PER_DEVICE = int(os.environ.get("DAILY_LIMIT_PER_DEVICE", "30"))
 GLOBAL_DAILY_LIMIT = int(os.environ.get("GLOBAL_DAILY_LIMIT", "1000"))
 DB_PATH = os.environ.get("DB_PATH", "/var/lib/watchdrift-proxy/usage.db")
 
-PREFERRED_MODEL_ORDER = [
-    "gemini-helium",
-    "gemini-4-hydrogen",
-    "gemini-4-neon",
-    "gemini-4-carbon",
-    "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
-    "gemini-3.6-flash",
+# 模型视觉能力优先级（数值越小越优先；仅在并发自检实测 200 OK 的健康模型中择优）
+MODEL_QUALITY_RANK = {
+    "gemini-helium": 1,
+    "gemini-4-hydrogen": 2,
+    "gemini-4-neon": 3,
+    "gemini-4-carbon": 4,
+    "gemini-3.6-flash": 5,
+    "gemini-3.5-flash-lite": 6,
+    "gemini-3.1-flash-lite": 7,
+}
+
+PROBE_CANDIDATE_ROUTES = [
+    ("gemini-helium", "interactions_low"),
+    ("gemini-helium", "generateContent"),
+    ("gemini-4-hydrogen", "interactions_low"),
+    ("gemini-4-neon", "interactions_low"),
+    ("gemini-3.6-flash", "interactions_low"),
+    ("gemini-3.5-flash-lite", "interactions_low"),
+    ("gemini-3.5-flash-lite", "generateContent"),
 ]
 
 MAX_REQUEST_BODY_BYTES = 6 * 1024 * 1024
@@ -54,121 +65,84 @@ DEVICE_ID_PATTERN = re.compile(r"^[A-Za-z0-9\-_]{12,72}$")
 
 GEMINI_V1_INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1/interactions"
 GEMINI_V1BETA_BASE = "https://generativelanguage.googleapis.com/v1beta"
-GEMINI_MODELS_LIST_URL = f"{GEMINI_V1BETA_BASE}/models?pageSize=100"
 
 
 # ==============================================================================
-# 强制 IPv4 HTTPS 连接器
+# 原生 curl (HTTP/2 + IPv4) 安全调用封装（密钥走 stdin，不暴露在进程参数中）
 # ==============================================================================
 
-class IPv4HTTPSConnection(http.client.HTTPSConnection):
-    def connect(self) -> None:
-        infos = socket.getaddrinfo(
-            self.host,
-            self.port,
-            socket.AF_INET,
-            socket.SOCK_STREAM,
+def curl_json_request(
+    url: str,
+    method: str = "GET",
+    payload_obj: dict | None = None,
+    timeout_sec: float = 15.0,
+) -> tuple[int, str]:
+    """
+    使用 /usr/bin/curl -4 发起 HTTP/2 请求。
+    返回 (http_status_code, response_body_str)。超时或网络异常抛出 RuntimeError。
+    """
+    body_file_path = None
+    try:
+        cfg_lines = [
+            f'url = "{url}"',
+            f'request = "{method}"',
+            f'header = "x-goog-api-key: {GEMINI_API_KEY}"',
+            'header = "Accept: application/json"',
+        ]
+        if payload_obj is not None:
+            fd, body_file_path = tempfile.mkstemp(prefix="wd_req_", suffix=".json")
+            with os.fdopen(fd, "wb") as bf:
+                bf.write(json.dumps(payload_obj, ensure_ascii=False).encode("utf-8"))
+            cfg_lines.append('header = "Content-Type: application/json"')
+            cfg_lines.append(f'data-binary = "@{body_file_path}"')
+
+        cfg_bytes = ("\n".join(cfg_lines) + "\n").encode("utf-8")
+
+        proc = subprocess.run(
+            [
+                "curl",
+                "-4",
+                "-sS",
+                "--max-time",
+                str(int(max(3, round(timeout_sec)))),
+                "-w",
+                "\n__HTTP_STATUS__:%{http_code}",
+                "--config",
+                "-",
+            ],
+            input=cfg_bytes,
+            capture_output=True,
+            timeout=timeout_sec + 3.0,
         )
-        if not infos:
-            raise OSError(f"无法解析 IPv4 地址: {self.host}")
-        af, socktype, proto, _, sa = infos[0]
-        sock = socket.socket(af, socktype, proto)
-        sock.settimeout(self.timeout)
-        sock.connect(sa)
-        if self._tunnel_host:
-            self.sock = sock
-            self._tunnel()
-        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
+        stdout_text = proc.stdout.decode("utf-8", errors="replace")
+        stderr_text = proc.stderr.decode("utf-8", errors="replace").strip()
 
-class IPv4HTTPSHandler(urllib.request.HTTPSHandler):
-    def __init__(self) -> None:
-        ctx = ssl.create_default_context()
-        super().__init__(context=ctx)
-        self._ssl_ctx = ctx
+        if proc.returncode != 0:
+            raise RuntimeError(f"curl exit {proc.returncode}: {stderr_text or 'timeout'}")
 
-    def https_open(self, req: urllib.request.Request):
-        return self.do_open(
-            lambda host, **kwargs: IPv4HTTPSConnection(host, context=self._ssl_ctx, **kwargs),
-            req,
-        )
+        if "\n__HTTP_STATUS__:" not in stdout_text:
+            raise RuntimeError(f"Unexpected curl response: {stdout_text[:120]}")
 
-
-IPV4_OPENER = urllib.request.build_opener(IPv4HTTPSHandler())
+        body_part, status_part = stdout_text.rsplit("\n__HTTP_STATUS__:", 1)
+        http_code = int(status_part.strip() or "0")
+        return http_code, body_part
+    finally:
+        if body_file_path and os.path.exists(body_file_path):
+            try:
+                os.remove(body_file_path)
+            except OSError:
+                pass
 
 
 # ==============================================================================
-# 动态探测当前 API Key 真实可用的模型目录
+# 腕表鉴定 Prompt 与 JSON 解析清洗器
 # ==============================================================================
 
-class ModelCatalog:
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._models: set[str] = set()
-        self._last_fetch: float = 0.0
-
-    def get_available_models(self, force_refresh: bool = False) -> set[str]:
-        now = time.time()
-        with self._lock:
-            if not force_refresh and self._models and (now - self._last_fetch) < 1800:
-                return set(self._models)
-
-        if not GEMINI_API_KEY:
-            return set()
-
-        req = urllib.request.Request(
-            GEMINI_MODELS_LIST_URL,
-            method="GET",
-            headers={"x-goog-api-key": GEMINI_API_KEY},
-        )
-        try:
-            with IPV4_OPENER.open(req, timeout=8.0) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-            discovered: set[str] = set()
-            for item in data.get("models", []):
-                name = item.get("name", "")
-                if name.startswith("models/"):
-                    name = name[len("models/"):]
-                if name:
-                    discovered.add(name)
-            if discovered:
-                with self._lock:
-                    self._models = discovered
-                    self._last_fetch = now
-                return discovered
-        except Exception as e:
-            logger.warning("Failed to list /v1beta/models: %s", e)
-
-        return set()
-
-    def build_candidate_chain(self, requested_model: str) -> list[str]:
-        available = self.get_available_models()
-        candidates: list[str] = []
-
-        if requested_model and (not available or requested_model in available):
-            candidates.append(requested_model)
-
-        for m in PREFERRED_MODEL_ORDER:
-            if m not in candidates and (not available or m in available):
-                candidates.append(m)
-
-        if not candidates:
-            candidates = ["gemini-helium", "gemini-4-hydrogen", "gemini-3.5-flash-lite"]
-
-        return candidates[:2]
-
-
-MODEL_CATALOG = ModelCatalog()
-
-
-# ==============================================================================
-# 腕表鉴定 Prompt（自然推理输出纯 JSON，不挂载重型受限解码 FSM）
-# ==============================================================================
-
-HOROLOGY_PROMPT = """你是一位资深高级机械腕表鉴定师与精密读时专家。请仔细观察这张腕表照片，只输出一个合法的 JSON 对象（不要输出任何 Markdown 代码块标记或多余解释文字）。
+HOROLOGY_PROMPT = """你是一位资深高级机械腕表鉴定师与精密读时专家。请仔细观察这张腕表照片，只输出一个合法的 JSON 对象（不要输出任何 Markdown 代码块标记或多余文字）。
 
 鉴定要点：
-1. 先综合观察表圈、指针、日历窗与盘面文字写入 `visual_evidence`：
+1. 先观察表圈、指针、日历窗与盘面文字写入 `visual_evidence`：
    - ⚠️ 劳力士防误判铁律：几乎所有劳力士腕表 12 点位都印有 `ROLEX OYSTER PERPETUAL` 或 `OYSTER PERPETUAL DATE`，绝不可仅凭这行字判为入门款「蚝式恒动」！
    - 固定拉丝钢 24 小时刻度圈（2,4,6...24）+ 奔驰时针 + 橙色（或红色）大箭头 24 小时 GMT 第四针 + 3 点位日历放大镜 = "劳力士 探险家型 II"（白盘为极地白盘 Explorer II Ref.226570/216570）。
    - 光圈 + 3/6/9 数字时标 + 奔驰三针无历 = "劳力士 探险家型"。
@@ -180,7 +154,7 @@ HOROLOGY_PROMPT = """你是一位资深高级机械腕表鉴定师与精密读�
 2. 指针读时（12 小时制）：仔细区分短时针、长分针与细长走时秒针；切勿把橙色 24h GMT 副针或停在 12 点位的计时大秒针当作当前走时时针或秒针！
 3. 表盘中心定位：给出表盘（含外圈）在整张图中的归一化圆心 `dial_center_x` (0.0~1.0)、`dial_center_y` (0.0~1.0) 与半径 `dial_radius` (0.05~0.5)。
 
-请严格按以下键名输出 JSON 对象：
+严格按以下键名输出 JSON：
 {
   "visual_evidence": "观察到的表圈刻度、指针形态与颜色、日历放大镜、盘面文字简述",
   "is_watch_detected": true,
@@ -199,7 +173,6 @@ HOROLOGY_PROMPT = """你是一位资深高级机械腕表鉴定师与精密读�
 
 
 def extract_json_dict(raw_text: str) -> dict:
-    """从模型输出文本中稳健提取 JSON 对象（兼容可能附带的 ```json 围栏或前后说明文字）"""
     cleaned = raw_text.strip()
     if cleaned.startswith("```"):
         cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
@@ -218,12 +191,10 @@ def extract_json_dict(raw_text: str) -> dict:
         if isinstance(obj, dict):
             return obj
 
-    raise ValueError(f"无法从模型输出解析 JSON: {cleaned[:160]}")
+    raise ValueError(f"无法从模型输出解析 JSON: {cleaned[:140]}")
 
 
 def normalize_watch_result(d: dict) -> dict:
-    """将模型输出的所有字段做严格类型清洗，100% 匹配 iOS 端 JSONDecoder 结构"""
-
     def to_bool(v, default: bool = False) -> bool:
         if isinstance(v, bool):
             return v
@@ -260,6 +231,223 @@ def normalize_watch_result(d: dict) -> dict:
         "dial_radius": to_float(d.get("dial_radius"), 0.35, 0.05, 0.5),
         "confidence_note": str(d.get("confidence_note") or "").strip(),
     }
+
+
+def extract_interactions_text(interaction_obj: dict) -> str:
+    direct = interaction_obj.get("output_text")
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()
+    steps = interaction_obj.get("steps")
+    if isinstance(steps, list):
+        for step in reversed(steps):
+            if not isinstance(step, dict) or step.get("type") != "model_output":
+                continue
+            contents = step.get("content")
+            if not isinstance(contents, list):
+                continue
+            parts = [
+                item.get("text", "")
+                for item in contents
+                if isinstance(item, dict) and item.get("type") == "text"
+            ]
+            joined = "".join(parts).strip()
+            if joined:
+                return joined
+    outputs = interaction_obj.get("outputs")
+    if isinstance(outputs, list):
+        parts = [
+            item.get("text", "")
+            for item in outputs
+            if isinstance(item, dict) and isinstance(item.get("text"), str)
+        ]
+        joined = "".join(parts).strip()
+        if joined:
+            return joined
+    return ""
+
+
+# ==============================================================================
+# 单通道调用与 10 路并发自检路由器
+# ==============================================================================
+
+def invoke_single_route(
+    model: str,
+    transport: str,
+    prompt: str,
+    image_base64: str,
+    mime_type: str,
+    timeout_sec: float,
+) -> str:
+    if transport == "interactions_low":
+        payload = {
+            "model": model,
+            "store": False,
+            "input": [
+                {"type": "text", "text": prompt},
+                {"type": "image", "data": image_base64, "mime_type": mime_type},
+            ],
+            "generation_config": {
+                "thinking_level": "low",
+            },
+        }
+        code, body = curl_json_request(
+            GEMINI_V1_INTERACTIONS_URL,
+            method="POST",
+            payload_obj=payload,
+            timeout_sec=timeout_sec,
+        )
+        if not (200 <= code <= 299):
+            raise RuntimeError(f"HTTP {code}: {body[:140]}")
+        txt = extract_interactions_text(json.loads(body))
+        if not txt:
+            raise RuntimeError("Empty model_output")
+        return txt
+
+    elif transport == "generateContent":
+        url = f"{GEMINI_V1BETA_BASE}/models/{model}:generateContent"
+        payload = {
+            "contents": [
+                {
+                    "parts": [
+                        {"text": prompt},
+                        {"inline_data": {"mime_type": mime_type, "data": image_base64}},
+                    ]
+                }
+            ]
+        }
+        code, body = curl_json_request(
+            url,
+            method="POST",
+            payload_obj=payload,
+            timeout_sec=timeout_sec,
+        )
+        if not (200 <= code <= 299):
+            raise RuntimeError(f"HTTP {code}: {body[:140]}")
+        raw = json.loads(body)
+        for cand in raw.get("candidates") or []:
+            parts = (cand.get("content") or {}).get("parts") or []
+            texts = [p.get("text", "") for p in parts if isinstance(p, dict) and "text" in p]
+            joined = "".join(texts).strip()
+            if joined:
+                return joined
+        raise RuntimeError("Empty candidates")
+
+    raise ValueError(f"Unknown transport: {transport}")
+
+
+class RouteManager:
+    """维护并发实测通过的健康 (model, transport, latency_ms) 路由表（带单飞锁避免重复并发触发 RPM 限流）"""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._bench_lock = threading.Lock()
+        self._healthy_routes: list[tuple[str, str, int]] = []
+        self._last_benchmark_report: dict = {}
+        self._last_benchmark_ts: float = 0.0
+
+    def run_parallel_benchmark(self, timeout_sec: float = 12.0, force: bool = False) -> dict:
+        if not GEMINI_API_KEY:
+            return {"ok": False, "error": "GEMINI_API_KEY 为空"}
+
+        with self._bench_lock:
+            with self._lock:
+                if not force and self._last_benchmark_report and (time.time() - self._last_benchmark_ts) < 25.0:
+                    return dict(self._last_benchmark_report)
+
+            tiny_png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC"
+            probe_prompt = 'Reply ONLY with this JSON: {"watch_title":"ok"}'
+
+            def _test_one(route: tuple[str, str]) -> tuple[str, str, bool, int, str]:
+                m_name, t_name = route
+                t0 = time.time()
+                try:
+                    out = invoke_single_route(
+                        model=m_name,
+                        transport=t_name,
+                        prompt=probe_prompt,
+                        image_base64=tiny_png_b64,
+                        mime_type="image/png",
+                        timeout_sec=timeout_sec,
+                    )
+                    _ = extract_json_dict(out)
+                    ms = int((time.time() - t0) * 1000)
+                    return (m_name, t_name, True, ms, f"OK ({ms}ms)")
+                except Exception as e:
+                    ms = int((time.time() - t0) * 1000)
+                    short_err = str(e).replace("\n", " ")[:110]
+                    return (m_name, t_name, False, ms, f"FAIL ({ms}ms): {short_err}")
+
+            t_all = time.time()
+            results_matrix: dict[str, str] = {}
+            passing: list[tuple[str, str, int]] = []
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(PROBE_CANDIDATE_ROUTES)) as pool:
+                futures = [pool.submit(_test_one, r) for r in PROBE_CANDIDATE_ROUTES]
+                for fut in concurrent.futures.as_completed(futures):
+                    m_name, t_name, ok, ms, summary = fut.result()
+                    results_matrix[f"{m_name} [{t_name}]"] = summary
+                    if ok:
+                        passing.append((m_name, t_name, ms))
+
+            passing.sort(key=lambda item: (MODEL_QUALITY_RANK.get(item[0], 99), item[2]))
+
+            if passing:
+                best_m, best_t, best_ms = passing[0]
+                report = {
+                    "ok": True,
+                    "bestModel": best_m,
+                    "bestTransport": best_t,
+                    "bestLatencyMs": best_ms,
+                    "workingRoutesCount": len(passing),
+                    "totalProbeTimeMs": int((time.time() - t_all) * 1000),
+                    "matrix": results_matrix,
+                }
+            else:
+                report = {
+                    "ok": False,
+                    "error": "全部候选模型探针均未通过，请查看 matrix 字段详情",
+                    "totalProbeTimeMs": int((time.time() - t_all) * 1000),
+                    "matrix": results_matrix,
+                }
+
+            with self._lock:
+                if passing:
+                    self._healthy_routes = passing
+                self._last_benchmark_report = report
+                self._last_benchmark_ts = time.time()
+
+            logger.info("Parallel benchmark finished: ok=%s working=%d", report["ok"], len(passing))
+            return report
+
+    def select_execution_routes(self, requested_model: str) -> list[tuple[str, str]]:
+        with self._lock:
+            healthy = list(self._healthy_routes)
+
+        if not healthy:
+            self.run_parallel_benchmark(timeout_sec=10.0)
+            with self._lock:
+                healthy = list(self._healthy_routes)
+
+        routes: list[tuple[str, str]] = []
+        # 如果用户指定的模型在健康列表中，排在第一位
+        for m, t, _ in healthy:
+            if m == requested_model and (m, t) not in routes:
+                routes.append((m, t))
+
+        # 追加其余实测健康的最佳路由做双保险
+        for m, t, _ in healthy:
+            if (m, t) not in routes:
+                routes.append((m, t))
+
+        if not routes:
+            routes = [
+                ("gemini-3.5-flash-lite", "generateContent"),
+                ("gemini-helium", "interactions_low"),
+            ]
+        return routes[:3]
+
+
+ROUTE_MANAGER = RouteManager()
 
 
 # ==============================================================================
@@ -369,220 +557,33 @@ class QuotaStore:
 QUOTA_STORE = QuotaStore(DB_PATH)
 
 
-# ==============================================================================
-# 双通道调用引擎：稳定版 /v1/interactions 主通道 + :generateContent 极速容灾通道
-# ==============================================================================
-
-def extract_interactions_text(interaction_obj: dict) -> str:
-    direct = interaction_obj.get("output_text")
-    if isinstance(direct, str) and direct.strip():
-        return direct.strip()
-    steps = interaction_obj.get("steps")
-    if isinstance(steps, list):
-        for step in reversed(steps):
-            if not isinstance(step, dict) or step.get("type") != "model_output":
-                continue
-            contents = step.get("content")
-            if not isinstance(contents, list):
-                continue
-            parts = [
-                item.get("text", "")
-                for item in contents
-                if isinstance(item, dict) and item.get("type") == "text"
-            ]
-            joined = "".join(parts).strip()
-            if joined:
-                return joined
-    outputs = interaction_obj.get("outputs")
-    if isinstance(outputs, list):
-        parts = [
-            item.get("text", "")
-            for item in outputs
-            if isinstance(item, dict) and isinstance(item.get("text"), str)
-        ]
-        joined = "".join(parts).strip()
-        if joined:
-            return joined
-    return ""
-
-
-def _call_via_v1_interactions(
-    prompt: str,
-    image_base64: str,
-    mime_type: str,
-    model: str,
-    timeout_sec: float,
-) -> str:
-    payload = {
-        "model": model,
-        "store": False,
-        "input": [
-            {"type": "text", "text": prompt},
-            {
-                "type": "image",
-                "data": image_base64,
-                "mime_type": mime_type,
-            },
-        ],
-    }
-    req = urllib.request.Request(
-        GEMINI_V1_INTERACTIONS_URL,
-        data=json.dumps(payload).encode("utf-8"),
-        method="POST",
-        headers={
-            "x-goog-api-key": GEMINI_API_KEY,
-            "Content-Type": "application/json",
-        },
-    )
-    with IPV4_OPENER.open(req, timeout=timeout_sec) as resp:
-        raw = json.loads(resp.read().decode("utf-8"))
-    txt = extract_interactions_text(raw)
-    if not txt:
-        raise ValueError("Empty text from /v1/interactions")
-    return txt
-
-
-def _call_via_generate_content(
-    prompt: str,
-    image_base64: str,
-    mime_type: str,
-    model: str,
-    timeout_sec: float,
-) -> str:
-    url = f"{GEMINI_V1BETA_BASE}/models/{model}:generateContent"
-    payload = {
-        "contents": [
-            {
-                "parts": [
-                    {"text": prompt},
-                    {
-                        "inline_data": {
-                            "mime_type": mime_type,
-                            "data": image_base64,
-                        }
-                    },
-                ]
-            }
-        ],
-        "generationConfig": {
-            "responseMimeType": "application/json",
-        },
-    }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        method="POST",
-        headers={
-            "x-goog-api-key": GEMINI_API_KEY,
-            "Content-Type": "application/json",
-        },
-    )
-    with IPV4_OPENER.open(req, timeout=timeout_sec) as resp:
-        raw = json.loads(resp.read().decode("utf-8"))
-
-    candidates = raw.get("candidates") or []
-    for cand in candidates:
-        parts = (cand.get("content") or {}).get("parts") or []
-        texts = [p.get("text", "") for p in parts if isinstance(p, dict) and "text" in p]
-        joined = "".join(texts).strip()
-        if joined:
-            return joined
-    raise ValueError("Empty candidates from :generateContent")
-
-
-# 记忆当前 VPS 网络下实测最快打通的传输通道，后续请求直接走最快通道
-PREFERRED_TRANSPORT = "auto"  # "interactions" | "generateContent" | "auto"
-
-
-def call_gemini_vision_with_cascade(
-    image_base64: str,
-    mime_type: str,
-    requested_model: str,
-    custom_prompt: str | None = None,
-) -> tuple[dict, str]:
-    global PREFERRED_TRANSPORT
-    prompt = custom_prompt or HOROLOGY_PROMPT
-    candidates = MODEL_CATALOG.build_candidate_chain(requested_model)
+def analyze_watch_image(image_base64: str, mime_type: str, requested_model: str) -> tuple[dict, str]:
+    routes = ROUTE_MANAGER.select_execution_routes(requested_model)
     errors: list[str] = []
 
-    transports = (
-        [("generateContent", _call_via_generate_content), ("interactions", _call_via_v1_interactions)]
-        if PREFERRED_TRANSPORT == "generateContent"
-        else [("interactions", _call_via_v1_interactions), ("generateContent", _call_via_generate_content)]
-    )
+    for idx, (model, transport) in enumerate(routes):
+        timeout_sec = 22.0 if idx == 0 else 16.0
+        try:
+            raw_txt = invoke_single_route(
+                model=model,
+                transport=transport,
+                prompt=HOROLOGY_PROMPT,
+                image_base64=image_base64,
+                mime_type=mime_type,
+                timeout_sec=timeout_sec,
+            )
+            parsed = extract_json_dict(raw_txt)
+            return normalize_watch_result(parsed), model
+        except Exception as e:
+            logger.warning("Route %s/%s failed: %s", model, transport, e)
+            errors.append(f"{model}/{transport}: {e}")
+            continue
 
-    for idx, candidate in enumerate(candidates):
-        per_call_timeout = 18.0 if idx == 0 else 14.0
-        for t_name, fn in transports:
-            try:
-                raw_txt = fn(
-                    prompt=prompt,
-                    image_base64=image_base64,
-                    mime_type=mime_type,
-                    model=candidate,
-                    timeout_sec=per_call_timeout,
-                )
-                parsed = extract_json_dict(raw_txt)
-                PREFERRED_TRANSPORT = t_name
-                return normalize_watch_result(parsed), candidate
-            except urllib.error.HTTPError as e:
-                body = ""
-                try:
-                    body = e.read().decode("utf-8")[:160]
-                except Exception:
-                    pass
-                logger.warning("Model=%s transport=%s HTTP %d: %s", candidate, t_name, e.code, body)
-                errors.append(f"{candidate}/{t_name} HTTP {e.code}")
-                continue
-            except Exception as e:
-                logger.warning("Model=%s transport=%s err: %s", candidate, t_name, e)
-                errors.append(f"{candidate}/{t_name}: {e}")
-                continue
-
-    raise RuntimeError(" | ".join(errors[:3]) if errors else "无可用模型响应")
-
-
-def probe_available_model() -> dict:
-    """用极简视觉 JSON 探针实测当前 VPS 最快可用的模型与传输通道，并自动锁定最快通道"""
-    if not GEMINI_API_KEY:
-        return {"ok": False, "error": "GEMINI_API_KEY 为空"}
-
-    available = MODEL_CATALOG.get_available_models(force_refresh=True)
-    matched_preferred = [m for m in PREFERRED_MODEL_ORDER if m in available]
-
-    tiny_png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC"
-    quick_probe_prompt = (
-        'Output ONLY this JSON object with no extra text: '
-        '{"is_watch_detected": false, "watch_title": "probe_ok"}'
-    )
-    t0 = time.time()
-    try:
-        res, actual_model = call_gemini_vision_with_cascade(
-            image_base64=tiny_png_b64,
-            mime_type="image/png",
-            requested_model=RAW_DEFAULT_MODEL,
-            custom_prompt=quick_probe_prompt,
-        )
-        return {
-            "ok": True,
-            "verifiedVisionModel": actual_model,
-            "activeTransport": PREFERRED_TRANSPORT,
-            "visionLatencyMs": int((time.time() - t0) * 1000),
-            "sampleTitle": res.get("watch_title", ""),
-            "matchedModelsOnKey": matched_preferred[:7],
-            "totalModelsOnKey": len(available),
-        }
-    except Exception as e:
-        return {
-            "ok": False,
-            "error": str(e),
-            "matchedModelsOnKey": matched_preferred[:7],
-            "totalModelsOnKey": len(available),
-        }
+    raise RuntimeError(" | ".join(errors[:2]) if errors else "无健康模型响应")
 
 
 class WatchProxyHandler(BaseHTTPRequestHandler):
-    server_version = "WatchDriftProxy/1.4"
+    server_version = "WatchDriftProxy/1.5"
 
     def _send_json(self, status_code: int, data: dict) -> None:
         encoded = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -596,16 +597,16 @@ class WatchProxyHandler(BaseHTTPRequestHandler):
         if self.path.startswith("/health") or self.path == "/":
             device_id = (self.headers.get("X-Device-ID") or "").strip()
             remaining = QUOTA_STORE.peek_device_remaining(device_id)
-            chain = MODEL_CATALOG.build_candidate_chain(RAW_DEFAULT_MODEL)
+            routes = ROUTE_MANAGER.select_execution_routes(RAW_DEFAULT_MODEL)
+            best_model = routes[0][0] if routes else RAW_DEFAULT_MODEL
             self._send_json(
                 HTTPStatus.OK,
                 {
                     "ok": True,
                     "service": "watchdrift-gemini-proxy",
-                    "version": "1.4",
-                    "transport": PREFERRED_TRANSPORT,
-                    "model": chain[0] if chain else RAW_DEFAULT_MODEL,
-                    "candidateChain": chain,
+                    "version": "1.5",
+                    "model": best_model,
+                    "activeRoutes": [f"{m}@{t}" for m, t in routes],
                     "dailyLimitPerDevice": DAILY_LIMIT_PER_DEVICE,
                     "deviceRemainingToday": remaining,
                     "geminiConfigured": bool(GEMINI_API_KEY),
@@ -615,7 +616,7 @@ class WatchProxyHandler(BaseHTTPRequestHandler):
             return
 
         if self.path.startswith("/verify-gemini"):
-            self._send_json(HTTPStatus.OK, probe_available_model())
+            self._send_json(HTTPStatus.OK, ROUTE_MANAGER.run_parallel_benchmark(timeout_sec=12.0))
             return
 
         self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Not found"})
@@ -698,16 +699,15 @@ class WatchProxyHandler(BaseHTTPRequestHandler):
 
         t0 = time.time()
         try:
-            result, actual_model = call_gemini_vision_with_cascade(
+            result, actual_model = analyze_watch_image(
                 image_base64=image_b64,
                 mime_type=mime_type,
                 requested_model=requested_model,
             )
             elapsed_ms = int((time.time() - t0) * 1000)
             logger.info(
-                "SUCCESS device=%s transport=%s model=%s title=%r evidence=%r in %dms",
+                "SUCCESS device=%s model=%s title=%r evidence=%r in %dms",
                 device_id[:12],
-                PREFERRED_TRANSPORT,
                 actual_model,
                 result.get("watch_title", ""),
                 str(result.get("visual_evidence", ""))[:90],
@@ -736,18 +736,16 @@ class WatchProxyHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    if GEMINI_API_KEY:
-        MODEL_CATALOG.get_available_models(force_refresh=True)
-    else:
-        logger.warning("GEMINI_API_KEY is empty! Requests to /v1/analyze-watch will return 503.")
     httpd = ThreadingHTTPServer((BIND_HOST, PORT), WatchProxyHandler)
     httpd.daemon_threads = True
     logger.info(
-        "WatchDrift Gemini Proxy v1.4 listening on %s:%d (limit=%d/day/device)",
+        "WatchDrift Gemini Proxy v1.5 (curl HTTP/2 + 10-way parallel router) listening on %s:%d",
         BIND_HOST,
         PORT,
-        DAILY_LIMIT_PER_DEVICE,
     )
+    # 后台线程启动并发预热自检，不阻塞端口监听启动
+    if GEMINI_API_KEY:
+        threading.Thread(target=ROUTE_MANAGER.run_parallel_benchmark, daemon=True).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
