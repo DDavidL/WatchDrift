@@ -7,15 +7,15 @@ struct WatchVisionAnalysis: Equatable, Sendable {
     var watchTitle: String?
     /// 品牌名称（如 "劳力士 Rolex"）
     var brand: String?
-    /// 型号或盘面特征补充（如 "Explorer II · 白盘橙针"）
+    /// 型号或盘面特征补充（如 "Explorer II · Ref.226570 极地白盘"）
     var modelReference: String?
     /// 识别出的指针表显时间（无指针置信度时为 nil）
     var recognizedDialTime: DialTime?
     /// 识别出的表盘特写裁剪框
     var suggestedCropRect: NormalizedCropRect?
-    /// 识别来源及置信度提示
+    /// 识别来源、实际调用模型及置信度/报错提示
     var statusMessage: String
-    /// 是否由云端多模态大模型完成
+    /// 是否真正由云端多模态大模型完成（false 表示离线或报错降级到了本地 OCR）
     var isFromGeminiAI: Bool
 }
 
@@ -29,15 +29,16 @@ struct ProxyHealthStatus: Equatable, Sendable {
 }
 
 /// 机械表视觉识别服务：
-/// 1. 优先通过自建 VPS 中转服务 (`POST /v1/analyze-watch`，附带 Keychain 匿名设备 ID 限流头) 识别表款型号、指针读数与表盘边界；
+/// 1. 优先通过自建 VPS 中转服务 (`POST /v1/analyze-watch`，附带 Keychain 匿名设备 ID 限流头 + 1600px 高清图) 识别表款型号、指针读数与表盘边界；
 /// 2. 若未配置 VPS 地址但本机存有调试 Gemini API Key，则直连 Google Gemini Interactions API；
-/// 3. 离线或均未配置时，自动回退至 iOS 原生 Apple Vision 表盘铭文 OCR。
+/// 3. 离线或均未配置时，自动回退至 iOS 原生 Apple Vision 表盘铭文 OCR（明确区分来源，绝不静默伪装成云端 AI 结果）。
 enum GeminiWatchVisionService {
-    static let defaultModel = "gemini-helium"
+    static let defaultModel = "gemini-4-hydrogen"
     static let availableModels = [
-        "gemini-helium",
+        "gemini-4-hydrogen",
         "gemini-4-neon",
-        "gemini-4-carbon"
+        "gemini-4-carbon",
+        "gemini-3.8-flash"
     ]
 
     private static let proxyURLDefaultsKey = "watchdrift.proxyBaseURL"
@@ -45,6 +46,9 @@ enum GeminiWatchVisionService {
     static var selectedModel: String {
         get {
             let saved = UserDefaults.standard.string(forKey: "watchdrift.geminiModel") ?? defaultModel
+            if saved == "gemini-helium" {
+                return "gemini-4-hydrogen"
+            }
             return availableModels.contains(saved) ? saved : defaultModel
         }
         set {
@@ -100,7 +104,7 @@ enum GeminiWatchVisionService {
 
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        request.timeoutInterval = 8.0
+        request.timeoutInterval = 10.0
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         request.setValue(KeychainService.loadOrCreateAnonymousDeviceID(), forHTTPHeaderField: "X-Device-ID")
 
@@ -145,7 +149,8 @@ enum GeminiWatchVisionService {
                 )
             } catch {
                 var fallback = await analyzeWithLocalAppleVision(uprightImage: uprightImage)
-                fallback.statusMessage = "VPS 中转识别失败（\(error.localizedDescription)），已启用本地铭文识别，请放大微调秒数"
+                fallback.statusMessage = "⚠️ VPS 云端识别未成功（\(error.localizedDescription)），以下仅为本地离线 OCR 初筛"
+                fallback.isFromGeminiAI = false
                 return fallback
             }
         }
@@ -160,7 +165,8 @@ enum GeminiWatchVisionService {
                 )
             } catch {
                 var fallback = await analyzeWithLocalAppleVision(uprightImage: uprightImage)
-                fallback.statusMessage = "直连 AI 超时或失败（\(error.localizedDescription)），建议在设置中配置 VPS 中转地址"
+                fallback.statusMessage = "⚠️ 直连 AI 失败（\(error.localizedDescription)），请确认已在设置中填入 VPS 中转地址"
+                fallback.isFromGeminiAI = false
                 return fallback
             }
         } else {
@@ -168,16 +174,16 @@ enum GeminiWatchVisionService {
         }
     }
 
-    // MARK: - 1. 通过自建 VPS 中转服务调用（推荐·国内流畅直连 + 多用户设备限流）
+    // MARK: - 1. 通过自建 VPS 中转服务调用（1600px 高清图 + 高推理档位 + 多用户设备限流）
 
     private static func analyzeViaVPSProxy(
         uprightImage: UIImage,
         proxyBaseURL: String,
         model: String
     ) async throws -> WatchVisionAnalysis {
-        // 压缩至 1024px 高锐度 JPEG（约 140~220KB，国内移动网络上传仅需 0.2 秒）
-        let resized = PhotoStorageService.normalizeOrientation(uprightImage, maxPixelDimension: 1024)
-        guard let jpegData = resized.jpegData(compressionQuality: 0.82) else {
+        // 保留 1600px 高清细节，确保表圈 24h 数字、6点位系列小字、奔驰针与橙色 GMT 针清晰可辨
+        let resized = PhotoStorageService.normalizeOrientation(uprightImage, maxPixelDimension: 1600)
+        guard let jpegData = resized.jpegData(compressionQuality: 0.88) else {
             throw NSError(domain: "WatchDriftProxy", code: -1, userInfo: [NSLocalizedDescriptionKey: "表盘图片编码失败"])
         }
 
@@ -193,7 +199,8 @@ enum GeminiWatchVisionService {
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 28.0
+        // 适配 thinking_level = high 深度视觉推理耗时
+        request.timeoutInterval = 65.0
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(KeychainService.loadOrCreateAnonymousDeviceID(), forHTTPHeaderField: "X-Device-ID")
         request.httpBody = try JSONSerialization.data(withJSONObject: bodyObj)
@@ -208,7 +215,7 @@ enum GeminiWatchVisionService {
         }
 
         let decoded = try JSONDecoder().decode(ProxyAnalyzeResponse.self, from: data)
-        return buildVisionAnalysis(from: decoded, uprightImage: uprightImage, quotaRemaining: decoded.quota?.remaining)
+        return buildVisionAnalysis(from: decoded, uprightImage: uprightImage)
     }
 
     private struct ProxyQuotaInfo: Decodable {
@@ -230,13 +237,14 @@ enum GeminiWatchVisionService {
         let dial_center_y: Double
         let dial_radius: Double
         let confidence_note: String
+        let model_used: String?
+        let latency_ms: Int?
         let quota: ProxyQuotaInfo?
     }
 
     private static func buildVisionAnalysis(
         from decoded: ProxyAnalyzeResponse,
-        uprightImage: UIImage,
-        quotaRemaining: Int?
+        uprightImage: UIImage
     ) -> WatchVisionAnalysis {
         let titleTrimmed = decoded.watch_title.trimmingCharacters(in: .whitespacesAndNewlines)
         let brandTrimmed = decoded.brand.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -261,14 +269,23 @@ enum GeminiWatchVisionService {
             )
         }
 
-        let quotaSuffix = quotaRemaining.map { "（今日余 \($0) 次）" } ?? ""
+        let modelTag: String = {
+            if let m = decoded.model_used, let ms = decoded.latency_ms {
+                return String(format: " [%@ · %.1fs]", m, Double(ms) / 1000.0)
+            } else if let m = decoded.model_used {
+                return " [\(m)]"
+            }
+            return ""
+        }()
+        let quotaSuffix = decoded.quota.map { "（今日余 \($0.remaining) 次）" } ?? ""
+
         let summary: String
         if !titleTrimmed.isEmpty && parsedTime != nil {
-            summary = "AI 已识别「\(titleTrimmed)」及表显时间\(quotaSuffix)，建议放大核对秒针"
+            summary = "✨ AI\(modelTag) 已识别「\(titleTrimmed)」及表显时间\(quotaSuffix)"
         } else if !titleTrimmed.isEmpty {
-            summary = "AI 已识别表款「\(titleTrimmed)」\(quotaSuffix)，请放大确认表显时间"
+            summary = "✨ AI\(modelTag) 已识别表款「\(titleTrimmed)」\(quotaSuffix)，请放大确认秒数"
         } else if parsedTime != nil {
-            summary = "AI 已初读指针时间\(quotaSuffix)，请放大微调秒数"
+            summary = "✨ AI\(modelTag) 已初读指针时间\(quotaSuffix)，请放大微调秒数"
         } else {
             summary = decoded.confidence_note.isEmpty ? "请手动确认表显时分秒" : decoded.confidence_note
         }
@@ -291,17 +308,15 @@ enum GeminiWatchVisionService {
         apiKey: String,
         model: String
     ) async throws -> WatchVisionAnalysis {
-        let resized = PhotoStorageService.normalizeOrientation(uprightImage, maxPixelDimension: 1024)
-        guard let jpegData = resized.jpegData(compressionQuality: 0.82) else {
+        let resized = PhotoStorageService.normalizeOrientation(uprightImage, maxPixelDimension: 1600)
+        guard let jpegData = resized.jpegData(compressionQuality: 0.88) else {
             throw NSError(domain: "GeminiWatchVision", code: -1, userInfo: [NSLocalizedDescriptionKey: "图片压缩失败"])
         }
         let base64Image = jpegData.base64EncodedString()
 
         let prompt = """
-        你是一位资深瑞士与日本高级机械腕表鉴定师与精密读时专家。请仔细观察这张腕表照片并提取以下信息：
-        1. 腕表身份识别：给出最准确的中文常见表款名称作为 `watch_title`（例如："劳力士 探险家型 II"、"欧米茄 超霸专业月球表"）。若看不出返回空字符串。
-        2. 表盘指针精确读时（12 小时制）：切勿把 GMT 24 小时副针或停在 12 点位的计时大秒针误认为走时指针！`hour` 1~12，`minute` 0~59，`second` 0.0~59.5。
-        3. 表盘特写定位：给出表盘（含外圈）归一化中心坐标 `dial_center_x`、`dial_center_y` 及半径 `dial_radius` (0.05~0.5)。
+        你是一位资深高级机械腕表鉴定师与精密读时专家。请先核对表圈刻度（如固定24h钢圈=探险家型II、旋转潜水圈=潜航者水鬼）、指针形态（奔驰针、橙色24h GMT第四针、计时针）与日历放大镜，切勿因表盘印有所有劳力士共有的 OYSTER PERPETUAL 字样就误判为蚝式恒动！
+        给出最具体准确的中文表款名 `watch_title`（如"劳力士 探险家型 II"）、12小时制走时指针读数（hour 1~12, minute 0~59, second 0.0~59.5）与表盘归一化中心坐标。
         """
 
         let schema: [String: Any] = [
@@ -332,7 +347,15 @@ enum GeminiWatchVisionService {
             "store": false,
             "input": [
                 ["type": "text", "text": prompt],
-                ["type": "image", "data": base64Image, "mime_type": "image/jpeg"]
+                [
+                    "type": "image",
+                    "data": base64Image,
+                    "mime_type": "image/jpeg",
+                    "resolution": "ultra_high"
+                ]
+            ],
+            "generation_config": [
+                "thinking_level": "high"
             ],
             "response_format": [
                 "type": "text",
@@ -347,7 +370,7 @@ enum GeminiWatchVisionService {
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 22.0
+        request.timeoutInterval = 55.0
         request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("2026-05-20", forHTTPHeaderField: "Api-Revision")
@@ -356,7 +379,7 @@ enum GeminiWatchVisionService {
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             let errBody = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
-            throw NSError(domain: "GeminiWatchVision", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode): \(errBody.prefix(100))"])
+            throw NSError(domain: "GeminiWatchVision", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode): \(errBody.prefix(120))"])
         }
 
         guard let jsonText = extractOutputText(fromInteractionJSON: data),
@@ -364,8 +387,25 @@ enum GeminiWatchVisionService {
             throw NSError(domain: "GeminiWatchVision", code: -2, userInfo: [NSLocalizedDescriptionKey: "响应解析为空"])
         }
 
-        let decoded = try JSONDecoder().decode(ProxyAnalyzeResponse.self, from: payloadData)
-        return buildVisionAnalysis(from: decoded, uprightImage: uprightImage, quotaRemaining: nil)
+        var decoded = try JSONDecoder().decode(ProxyAnalyzeResponse.self, from: payloadData)
+        decoded = ProxyAnalyzeResponse(
+            is_watch_detected: decoded.is_watch_detected,
+            watch_title: decoded.watch_title,
+            brand: decoded.brand,
+            model_reference: decoded.model_reference,
+            time_readable: decoded.time_readable,
+            hour: decoded.hour,
+            minute: decoded.minute,
+            second: decoded.second,
+            dial_center_x: decoded.dial_center_x,
+            dial_center_y: decoded.dial_center_y,
+            dial_radius: decoded.dial_radius,
+            confidence_note: decoded.confidence_note,
+            model_used: model,
+            latency_ms: nil,
+            quota: nil
+        )
+        return buildVisionAnalysis(from: decoded, uprightImage: uprightImage)
     }
 
     private static func extractOutputText(fromInteractionJSON data: Data) -> String? {
@@ -432,9 +472,9 @@ enum GeminiWatchVisionService {
 
         let msg: String
         if let title = matched?.title {
-            msg = "本地 OCR 识别到表盘铭文「\(title)」（配置 VPS 中转服务可开启 AI 自动表款与指针识别）"
+            msg = "本地离线 OCR 初筛为「\(title)」（请在设置中确认 VPS 中转服务已连通以启用 AI 精准识别）"
         } else {
-            msg = "提示：在「设置」确认 VPS 中转服务地址后可自动识别表款与指针读数；当前可放大微调秒数"
+            msg = "提示：在「设置」确认 VPS 中转服务地址后可自动识别具体表款与指针读数"
         }
 
         return WatchVisionAnalysis(
@@ -459,7 +499,8 @@ enum GeminiWatchVisionService {
             (["COSMOGRAPH", "DAYTONA"], "劳力士 宇宙计型迪通拿", "劳力士 Rolex", "Daytona"),
             (["DAYTONA"], "劳力士 宇宙计型迪通拿", "劳力士 Rolex", "Daytona"),
             (["DATEJUST"], "劳力士 日志型", "劳力士 Rolex", "Datejust"),
-            (["ROLEX"], "劳力士蚝式恒动腕表", "劳力士 Rolex", "Oyster Perpetual"),
+            // 注意：几乎所有劳力士表盘都印有 OYSTER PERPETUAL，仅凭 ROLEX 绝不武断归为蚝式恒动
+            (["ROLEX"], "劳力士腕表（待确认系列）", "劳力士 Rolex", "Rolex"),
             (["SPEEDMASTER"], "欧米茄 超霸系列", "欧米茄 Omega", "Speedmaster"),
             (["SEAMASTER"], "欧米茄 海马系列", "欧米茄 Omega", "Seamaster"),
             (["CONSTELLATION"], "欧米茄 星座系列", "欧米茄 Omega", "Constellation"),

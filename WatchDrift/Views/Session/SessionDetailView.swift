@@ -538,6 +538,13 @@ struct SessionDetailView: View {
         )
         isReanalyzingWatch = false
 
+        guard analysis.isFromGeminiAI else {
+            // 云端调用失败降级到本地 OCR 时，原样展示报错原因，绝不伪装成 AI 识别成功
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            reanalyzeFeedback = analysis.statusMessage
+            return
+        }
+
         if let newCrop = analysis.suggestedCropRect {
             targetSnap.cropRect = newCrop
             PhotoStorageService.shared.regenerateCloseup(
@@ -569,9 +576,10 @@ struct SessionDetailView: View {
                 session.watchArchive = created
             }
 
+            session.updatedAt = Date()
             try? modelContext.save()
             UINotificationFeedbackGenerator().notificationOccurred(.success)
-            reanalyzeFeedback = "✨ 已更新识别结果：\(aiTitle)"
+            reanalyzeFeedback = analysis.statusMessage
         } else {
             reanalyzeFeedback = analysis.statusMessage
         }
