@@ -2,8 +2,9 @@ import Foundation
 import Network
 import Observation
 
-/// 网络原子钟（SNTP v4 + 单调时钟锚定）授时校准服务
-/// 消除手机本地系统时钟偏差，确保快门按下瞬间的标准时间戳达到亚秒级准确度
+/// 网络原子钟（SNTP v4 + ContinuousClock 连续单调时钟锚定）授时校准服务
+/// 注意：iOS 上 ProcessInfo.systemUptime 在锁屏休眠期间会暂停计时，因此必须使用跨休眠连续递增的 ContinuousClock，
+/// 并与 (Date() + latestOffsetSeconds) 做实时一致性保护，彻底消除锁屏唤醒后快门时间戳滞后问题。
 @Observable
 @MainActor
 final class NTPClockService {
@@ -18,16 +19,16 @@ final class NTPClockService {
 
     private(set) var syncState: SyncState = .idle
 
-    /// 单调时钟锚点（防止测算中途手机系统时间跳变）
+    /// 跨休眠连续递增时钟锚点
     private var anchorAtomicUnix: TimeInterval?
-    private var anchorSystemUptime: TimeInterval?
+    private var anchorContinuousInstant: ContinuousClock.Instant?
     private var latestOffsetSeconds: Double = 0.0
-    private var lastSyncUptime: TimeInterval?
+    private var lastSyncInstant: ContinuousClock.Instant?
 
-    /// 优先队列：兼顾全球及中国大陆网络可达性
+    /// 优先队列：兼顾全球及中国大陆极速授时（阿里云与 Apple NTP）
     private let ntpServers: [String] = [
-        "time.apple.com",
         "ntp.aliyun.com",
+        "time.apple.com",
         "time.cloudflare.com",
         "pool.ntp.org"
     ]
@@ -45,26 +46,24 @@ final class NTPClockService {
         latestOffsetSeconds
     }
 
-    /// 获取此刻经原子钟校准后的精准时间（快门按下瞬间调用）
-    nonisolated func atomicNowSnapshot() -> (date: Date, offset: Double, synced: Bool) {
-        // 为支持在相机回调中零阻塞读取，同时提供主线程精确读取封装
-        let now = Date()
-        return (now, 0.0, false)
-    }
-
     /// 主线程高精度获取当前原子钟时刻
     func now() -> Date {
-        if let baseUnix = anchorAtomicUnix, let baseUptime = anchorSystemUptime {
-            let delta = ProcessInfo.processInfo.systemUptime - baseUptime
-            return Date(timeIntervalSince1970: baseUnix + delta)
+        let offsetAdjustedSystemNow = Date().addingTimeInterval(latestOffsetSeconds)
+        if let baseUnix = anchorAtomicUnix, let baseInstant = anchorContinuousInstant {
+            let elapsed = Self.secondsBetween(baseInstant, and: ContinuousClock.now)
+            let continuousDate = Date(timeIntervalSince1970: baseUnix + elapsed)
+            // 双重校验：正常情况下两者误差 < 0.05s；若极端系统休眠唤醒导致偏差 > 1.5s，优先信任 offset 校准后的系统硬件实时钟(RTC)
+            if abs(continuousDate.timeIntervalSince(offsetAdjustedSystemNow)) <= 1.5 {
+                return continuousDate
+            }
         }
-        return Date()
+        return offsetAdjustedSystemNow
     }
 
-    /// 若未同步或距上次同步超过 10 分钟，自动发起校准
+    /// 若未同步或距上次同步超过 5 分钟，自动发起校准
     func synchronizeIfNeeded() async {
-        if let last = lastSyncUptime,
-           (ProcessInfo.processInfo.systemUptime - last) < 600,
+        if let last = lastSyncInstant,
+           Self.secondsBetween(last, and: ContinuousClock.now) < 300,
            isSynced {
             return
         }
@@ -76,11 +75,11 @@ final class NTPClockService {
         syncState = .syncing
 
         for host in ntpServers {
-            if let sample = await Self.querySNTP(host: host, timeoutSeconds: 2.2) {
+            if let sample = await Self.querySNTP(host: host, timeoutSeconds: 2.0) {
                 self.anchorAtomicUnix = sample.atomicUnixAtMidpoint
-                self.anchorSystemUptime = sample.uptimeAtMidpoint
+                self.anchorContinuousInstant = sample.instantAtMidpoint
                 self.latestOffsetSeconds = sample.offsetSeconds
-                self.lastSyncUptime = ProcessInfo.processInfo.systemUptime
+                self.lastSyncInstant = ContinuousClock.now
                 self.syncState = .synced(
                     server: host,
                     offsetSeconds: sample.offsetSeconds,
@@ -94,9 +93,9 @@ final class NTPClockService {
         // 若当前 Wi-Fi 屏蔽了 UDP 123 端口，回退到 HTTPS Date 响应头校准
         if let httpSample = await Self.queryHTTPSDateFallback() {
             self.anchorAtomicUnix = httpSample.atomicUnixAtMidpoint
-            self.anchorSystemUptime = httpSample.uptimeAtMidpoint
+            self.anchorContinuousInstant = httpSample.instantAtMidpoint
             self.latestOffsetSeconds = httpSample.offsetSeconds
-            self.lastSyncUptime = ProcessInfo.processInfo.systemUptime
+            self.lastSyncInstant = ContinuousClock.now
             self.syncState = .synced(
                 server: "HTTPS 标准授时",
                 offsetSeconds: httpSample.offsetSeconds,
@@ -108,6 +107,14 @@ final class NTPClockService {
 
         self.syncState = .fallbackLocal(reason: "当前离线，使用设备系统时钟")
     }
+
+    nonisolated private static func secondsBetween(
+        _ start: ContinuousClock.Instant,
+        and end: ContinuousClock.Instant
+    ) -> Double {
+        let d = start.duration(to: end)
+        return Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18
+    }
 }
 
 // MARK: - 底层 SNTP v4 UDP 协议实现
@@ -117,7 +124,7 @@ extension NTPClockService {
         let offsetSeconds: Double
         let roundTripDelaySeconds: Double
         let atomicUnixAtMidpoint: TimeInterval
-        let uptimeAtMidpoint: TimeInterval
+        let instantAtMidpoint: ContinuousClock.Instant
     }
 
     /// 1900-01-01 至 1970-01-01 的秒数差
@@ -153,12 +160,11 @@ extension NTPClockService {
             connection.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
-                    // 构造 48 字节 SNTP v4 请求包 (LI=0, VN=4, Mode=3 -> 0x23)
                     var packet = [UInt8](repeating: 0, count: 48)
                     packet[0] = 0x23
 
                     let t0Unix = Date().timeIntervalSince1970
-                    let u0 = ProcessInfo.processInfo.systemUptime
+                    let u0 = ContinuousClock.now
 
                     connection.send(content: Data(packet), completion: .contentProcessed { sendError in
                         if sendError != nil {
@@ -171,7 +177,7 @@ extension NTPClockService {
 
                         connection.receiveMessage { data, _, _, receiveError in
                             let t3Unix = Date().timeIntervalSince1970
-                            let u3 = ProcessInfo.processInfo.systemUptime
+                            let u3 = ContinuousClock.now
 
                             guard receiveError == nil,
                                   let data,
@@ -204,16 +210,17 @@ extension NTPClockService {
                                 return
                             }
 
+                            let localSpan = secondsBetween(u0, and: u3)
                             let offset = ((t1Unix - t0Unix) + (t2Unix - t3Unix)) / 2.0
-                            let rtt = max(0.0, (u3 - u0) - max(0.0, t2Unix - t1Unix))
+                            let rtt = max(0.0, localSpan - max(0.0, t2Unix - t1Unix))
                             let midpointAtomic = (t1Unix + t2Unix) / 2.0
-                            let midpointUptime = (u0 + u3) / 2.0
+                            let midpointInstant = u0.advanced(by: .seconds(localSpan / 2.0))
 
                             let sample = TimeSyncSample(
                                 offsetSeconds: offset,
                                 roundTripDelaySeconds: rtt,
                                 atomicUnixAtMidpoint: midpointAtomic,
-                                uptimeAtMidpoint: midpointUptime
+                                instantAtMidpoint: midpointInstant
                             )
 
                             gate.tryResume {
@@ -260,12 +267,12 @@ extension NTPClockService {
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
 
         let t0Unix = Date().timeIntervalSince1970
-        let u0 = ProcessInfo.processInfo.systemUptime
+        let u0 = ContinuousClock.now
 
         do {
             let (_, response) = try await URLSession.shared.data(for: request)
+            let u3 = ContinuousClock.now
             let t3Unix = Date().timeIntervalSince1970
-            let u3 = ProcessInfo.processInfo.systemUptime
 
             guard let http = response as? HTTPURLResponse,
                   let dateHeader = http.value(forHTTPHeaderField: "Date") else {
@@ -281,15 +288,15 @@ extension NTPClockService {
                 return nil
             }
 
-            // HTTP Date 头精度为整秒，取 +0.5s 期望中值估计
+            let localSpan = secondsBetween(u0, and: u3)
             let serverUnix = serverDate.timeIntervalSince1970 + 0.5
             let localMid = (t0Unix + t3Unix) / 2.0
             let offset = serverUnix - localMid
             return TimeSyncSample(
                 offsetSeconds: offset,
-                roundTripDelaySeconds: max(0.0, u3 - u0),
+                roundTripDelaySeconds: max(0.0, localSpan),
                 atomicUnixAtMidpoint: serverUnix,
-                uptimeAtMidpoint: (u0 + u3) / 2.0
+                instantAtMidpoint: u0.advanced(by: .seconds(localSpan / 2.0))
             )
         } catch {
             return nil
